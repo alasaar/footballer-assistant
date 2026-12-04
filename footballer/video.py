@@ -33,16 +33,32 @@ def read_frames(video_path, target_fps=FPS, max_seconds=3.0):
     return frames, min(src_fps, target_fps)
 
 
-class PlayerCropper:
-    """Detects people with a pretrained YOLO and follows the largest one across frames (IoU tracking)."""
+def _box_to_crop(box, W, H, pad, aspect=0.75):
+    """Pad the person box and grow it to the model's 3:4 (w:h) input shape, so the player isn't squashed."""
+    x1, y1, x2, y2 = box
+    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+    w, h = (x2 - x1) * (1 + 2 * pad), (y2 - y1) * (1 + 2 * pad)
+    if w / h < aspect:
+        w = h * aspect
+    else:
+        h = w / aspect
+    w, h = min(w, W), min(h, H)
+    x1 = min(max(0, cx - w / 2), W - w)
+    y1 = min(max(0, cy - h / 2), H - h)
+    return int(x1), int(y1), int(x1 + w), int(y1 + h)
 
-    def __init__(self, weights="yolov8n.pt", pad=0.2):
+
+class PlayerCropper:
+    """Detects people with a pretrained YOLO, follows the shooter across frames (IoU tracking),
+    smooths the box over time and crops it at the pose model's 3:4 shape."""
+
+    def __init__(self, weights="yolov8n.pt", pad=0.15, smooth=0.6):
         from ultralytics import YOLO
         self.det = YOLO(weights)
-        self.pad = pad
+        self.pad, self.smooth = pad, smooth
 
     def __call__(self, frames):
-        crops, prev = [], None
+        boxes_t, prev = [], None
         for f in frames:
             res = self.det(np.array(f), classes=[0], verbose=False)[0]
             boxes = res.boxes.xyxy.cpu().numpy() if len(res.boxes) else np.zeros((0, 4))
@@ -52,23 +68,24 @@ class PlayerCropper:
                 else:
                     ious = [_iou(prev, b) for b in boxes]
                     box = boxes[int(np.argmax(ious))] if max(ious) > 0.1 else prev
-                prev = box
-            if prev is None:
-                crops.append(f)
-                continue
-            x1, y1, x2, y2 = prev
-            w, h = x2 - x1, y2 - y1
-            x1, x2 = max(0, x1 - self.pad * w), min(f.width, x2 + self.pad * w)
-            y1, y2 = max(0, y1 - self.pad * h), min(f.height, y2 + self.pad * h)
-            crops.append(f.crop((int(x1), int(y1), int(x2), int(y2))))
-        return crops
+                prev = box if prev is None else self.smooth * np.asarray(box) + (1 - self.smooth) * prev
+            boxes_t.append(prev)
+        first = next((b for b in boxes_t if b is not None), None)
+        if first is None:
+            return frames, 0
+        crops = []
+        for f, b in zip(frames, boxes_t):
+            crops.append(f.crop(_box_to_crop(b if b is not None else first, f.width, f.height, self.pad)))
+        return crops, sum(b is not None for b in boxes_t)
 
 
 def load_player_frames(video_path, crop=True, max_seconds=3.0):
     frames, fps = read_frames(video_path, max_seconds=max_seconds)
     if crop:
         try:
-            frames = PlayerCropper()(frames)
+            frames, found = PlayerCropper()(frames)
+            if not found:
+                print("No person detected: using full frames.")
         except ImportError:
             print("ultralytics not installed: using full frames (film the player close-up).")
     return frames, fps

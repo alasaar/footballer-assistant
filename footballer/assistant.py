@@ -13,6 +13,7 @@ from .biomech import analyse_shot, motion_window, smooth_seq
 from .coach import coach, coach_text
 
 IMG_EXT = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
+CLIP_LEN, STRIKE_POS = 20, 12      # pro clips: 20 frames, strike around frame 13
 
 
 class FootballerAssistant:
@@ -52,20 +53,38 @@ class FootballerAssistant:
         return sorted(d.items(), key=lambda x: x[1])[:k]
 
     def analyse_frames(self, frames, player="Player", fps=C.FPS, exclude_pro_id=None):
-        """frames: list of PIL images = consecutive tight crops of ONE player around a shot."""
+        """frames: list of PIL images = consecutive crops of ONE player around a shot.
+        Longer clips are cut to the 20 frames around the detected strike (like the pro clips)."""
         frames = [f.convert("RGB") for f in frames]
         if len(frames) < 8:
             raise ValueError(f"Need at least 8 consecutive frames around the shot (got {len(frames)}).")
         raw, seq, conf = self.track(frames)
+        n_total, offset = len(frames), 0
+        if n_total > CLIP_LEN + 4:
+            s = analyse_shot(seq, fps=fps)["strike"]
+            offset = int(np.clip(s - STRIKE_POS, 0, n_total - CLIP_LEN))
+            sl = slice(offset, offset + CLIP_LEN)
+            frames, raw, seq, conf = frames[sl], raw[sl], seq[sl], conf[sl]
         a = analyse_shot(seq, fps=fps)
+        st = a["strike"]
+        quality = self.tracking_quality(conf, st)
         pct = self.percentiles(a["metrics"], exclude_pro_id)
         tips, strengths = coach(pct)
-        st = a["strike"]
-        unreliable = [C.KP_NAMES[j] for j in range(17)
-                      if conf[max(0, st - 1):st + 2, j].mean() < self.low_conf]
-        return dict(player=player, frames=frames, raw=raw, seq=seq, conf=conf, analysis=a, pct=pct,
+        if quality["level"] == "poor":
+            tips, strengths = [], []
+        return dict(player=player, frames=frames, raw=raw, seq=seq, conf=conf, analysis=a, pct=pct, fps=fps,
                     twins=self.pro_twins(seq, a["kick"], st, exclude=exclude_pro_id),
-                    tips=tips, strengths=strengths, unreliable=unreliable)
+                    tips=tips, strengths=strengths, unreliable=quality["unreliable"], quality=quality,
+                    clip=dict(total=n_total, first=offset + 1, last=offset + len(frames)))
+
+    def tracking_quality(self, conf, strike):
+        """Share of the 12 limb joints the model is confident about around the strike."""
+        win = conf[max(0, strike - 1):strike + 2]
+        mean = win.mean(0)
+        unreliable = [C.KP_NAMES[j] for j in C.EXACT if mean[j] < self.low_conf]
+        share = 1 - len(unreliable) / len(C.EXACT)
+        level = "good" if share >= 0.8 else "fair" if share >= 0.5 else "poor"
+        return dict(level=level, share=share, unreliable=unreliable, mean_conf=float(mean[C.EXACT].mean()))
 
     def analyse_folder(self, folder, player="Player", fps=C.FPS, max_frames=None, exclude_pro_id=None):
         paths = sorted(p for p in glob.glob(os.path.join(folder, "*")) if p.lower().endswith(IMG_EXT))
@@ -77,9 +96,25 @@ class FootballerAssistant:
         frames, fps = load_player_frames(video_path, crop=crop, max_seconds=max_seconds)
         return self.analyse_frames(frames, player, fps=fps)
 
+    def pro_info(self, sid):
+        """Readable match info for a pro shot: ('Manchester City 1 - 4 Liverpool', '21 Nov 2015', '1st half, 34:28')."""
+        row = self.pro_db.loc[sid]
+        game, date = str(row["game"]), ""
+        parts = game.split(" - ", 2)              # '2015-11-21', '20-30 Manchester City 1', '4 Liverpool'
+        if len(parts) == 3 and len(parts[0]) == 10:
+            import datetime as _dt
+            try:
+                date = _dt.date.fromisoformat(parts[0]).strftime("%d %b %Y")
+            except ValueError:
+                date = parts[0]
+            game = (parts[1].split(" ", 1)[1] if " " in parts[1] else parts[1]) + " - " + parts[2]
+        half, _, clock = str(row["time"]).partition(" - ")
+        when = f"{'1st' if half.strip() == '1' else '2nd'} half, {clock.strip()}" if clock else str(row["time"])
+        return game, date, when
+
     # ---------------- outputs ----------------
     def coach_text(self, rep):
-        return coach_text(rep, self.pro_db)
+        return coach_text(rep, self)
 
     def metrics_table(self, rep):
         a = rep["analysis"]
@@ -101,7 +136,9 @@ class FootballerAssistant:
                     tips=[t for _, t in rep["tips"]], strengths=rep["strengths"],
                     pro_twins=[dict(id=s, distance=round(d, 3), game=str(self.pro_db.loc[s, "game"]))
                                for s, d in rep["twins"]],
-                    low_confidence_joints=rep["unreliable"])
+                    low_confidence_joints=rep["unreliable"],
+                    tracking_quality=rep.get("quality", {}).get("level"),
+                    frames_analysed=rep.get("clip"))
 
     def report_card(self, rep, save_path=None, show=False):
         from .report import report_card

@@ -19,6 +19,17 @@ RULES = {   # metric: (which side triggers, message if too LOW, message if too H
 }
 
 
+DRILLS = {   # one practice suggestion per metric
+    "backswing_knee": "Drill: 10 slow-motion strikes, pausing with the heel high behind you before each kick.",
+    "strike_knee": "Drill: volleys off a partner's hand toss, focusing on a straight leg through contact.",
+    "plant_knee": "Drill: mark a spot beside the ball with a cone and practise planting there with a soft knee.",
+    "trunk_lean": "Drill: shoot at a low target (under a rope or bench) with your chest over the ball.",
+    "balance_arm": "Drill: shadow-kick in front of a mirror with your opposite arm out wide.",
+    "stance": "Drill: place a cone one foot-width beside the ball and plant on it for 20 shots.",
+    "foot_speed": "Drill: resistance-band leg swings, 3 sets of 12, then 10 full-power shots.",
+}
+
+
 def coach(pct, low=10, high=90):
     tips, strengths = [], []
     for m, (side, low_msg, high_msg) in RULES.items():
@@ -37,9 +48,26 @@ def fmt_value(metric, value):
     return f"{value:.0f} {unit}" if unit == "deg" else f"{value:.1f} {unit}"
 
 
-def coach_text(rep, pro_db):
+def reliability_note(rep):
+    q = rep.get("quality")
+    if not q:
+        return None
+    if q["level"] == "poor":
+        return ("The model could not see the player clearly at the strike "
+                f"({len(q['unreliable'])} of 12 limb joints uncertain), so no coaching is given. "
+                "Use a closer, sharper clip where the whole body is visible.")
+    if q["unreliable"]:
+        names = ", ".join(n.replace("_", " ") for n in q["unreliable"])
+        return f"Less certain joints at the strike: {names}. Advice involving them is less reliable."
+    return None
+
+
+def coach_text(rep, fa):
     a, m = rep["analysis"], rep["analysis"]["metrics"]
     lines = [f"{rep['player']}: {'right' if a['kick'] == 'R' else 'left'}-footed shot, strike at frame {a['strike'] + 1}."]
+    note = reliability_note(rep)
+    if rep.get("quality", {}).get("level") == "poor":
+        return "\n".join(lines + [note])
     if rep["strengths"]:
         lines.append("In line with the pros: " + ", ".join(METRICS[s][0].lower() for s in rep["strengths"]) + ".")
     if rep["tips"]:
@@ -48,9 +76,8 @@ def coach_text(rep, pro_db):
                   for k, t in rep["tips"]]
     else:
         lines.append("No metric outside the professional 10-90% range. Solid technique.")
-    tw = rep["twins"][0][0]
-    lines.append(f"Pro twin: shot {tw} ({pro_db.loc[tw, 'game']}, half {pro_db.loc[tw, 'time']}).")
-    if rep["unreliable"]:
-        lines.append(f"Note: low model confidence at strike for {', '.join(rep['unreliable'])}; "
-                     "related advice is less certain.")
+    game, date, when = fa.pro_info(rep["twins"][0][0])
+    lines.append(f"Pro twin: {game} ({date}, {when}).")
+    if note:
+        lines.append("Note: " + note)
     return "\n".join(lines)

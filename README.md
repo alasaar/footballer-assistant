@@ -68,13 +68,21 @@ The 344 MB weights are too large for a normal git push (GitHub's limit is 100 MB
 2. Download it manually into `checkpoints/`, or point to it with `FOOTBALLER_CKPT=/path/to/file.pt` or `--ckpt`.
    On Kaggle, an uploaded `.pt` is auto-extracted into a folder; pass that folder and it is repacked automatically.
 3. Git LFS (counts against the LFS quota).
-4. **Checkpoint:** https://huggingface.co/alasaar/footballer-vitpose
-Run with `FOOTBALLER_HF_REPO=alasaar/footballer-vitpose python app.py` and it downloads automatically.
 
 ### Calibrated config
 `assistant_data/config.json` holds the confidence threshold and smoothing choice measured with the model.
 Copy the one from the Kaggle `teammates.zip` (same format), or run `python scripts/build_assistant_data.py`
 with the checkpoint to regenerate it. Without the model it uses defaults (`low_conf = 0.3`).
+
+## The app, for non-experts
+The Gradio app is written for people with no AI or biomechanics background:
+- a **Start here** guide, a five-step "How it works" strip and a glossary of every term;
+- a plain-language **summary** of the shot, then one tab per feature (① Tracking → ⑤ AI coach), each with
+  *What the AI does here*, *Your result in plain words*, *How to read the picture* and optional technical details;
+- every number comes with a sentence ("You move the foot slower than 95% of the 200 pro shots"), the pro range and,
+  where useful, a rough real-world value;
+- coaching tips explain *what we saw*, *why it matters*, *what to do* and a practice drill;
+- unclear clips are detected (too few confident joints) and get filming advice instead of unreliable tips.
 
 ## Inputs the assistant expects
 - ~20 **consecutive** frames at **25 fps** around the shot (about 0.5 s before and after contact).
