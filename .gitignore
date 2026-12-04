@@ -1,0 +1,16 @@
+# large / generated
+checkpoints/*.pt
+checkpoints/history.json
+data/
+outputs/
+*.zip
+yolov8*.pt
+# python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/
+.env
+.gradio/
+flagged/

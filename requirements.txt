@@ -1,0 +1,14 @@
+torch>=2.0
+transformers>=4.48
+huggingface_hub
+numpy
+pandas
+scipy
+matplotlib
+Pillow
+tqdm
+gradio>=4.0
+opencv-python-headless
+# optional
+ultralytics      # automatic player detection for video input
+gdown            # CrowdPose download (training only)
