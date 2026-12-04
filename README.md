@@ -68,6 +68,8 @@ The 344 MB weights are too large for a normal git push (GitHub's limit is 100 MB
 2. Download it manually into `checkpoints/`, or point to it with `FOOTBALLER_CKPT=/path/to/file.pt` or `--ckpt`.
    On Kaggle, an uploaded `.pt` is auto-extracted into a folder; pass that folder and it is repacked automatically.
 3. Git LFS (counts against the LFS quota).
+4. **Checkpoint:** https://huggingface.co/alasaar/footballer-vitpose
+Run with `FOOTBALLER_HF_REPO=alasaar/footballer-vitpose python app.py` and it downloads automatically.
 
 ### Calibrated config
 `assistant_data/config.json` holds the confidence threshold and smoothing choice measured with the model.
